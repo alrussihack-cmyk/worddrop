@@ -37,6 +37,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getInt("level", 0)
         set(v) = prefs.edit().putInt("level", v).apply()
 
+    /** Name of the user's own category whose words are shown, or "" for all words. */
+    var category: String
+        get() = prefs.getString("category", "") ?: ""
+        set(v) = prefs.edit().putString("category", v).apply()
+
     /** Plays a short notification sound when the banner appears. */
     var sound: Boolean
         get() = prefs.getBoolean("sound", true)

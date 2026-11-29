@@ -198,6 +198,7 @@ private fun AdminPanel(
     var endH by remember { mutableIntStateOf(store.endHour) }
     var content by remember { mutableIntStateOf(store.content) }
     var level by remember { mutableIntStateOf(store.level) }
+    var category by remember { mutableStateOf(store.category) }
     var displaySec by remember { mutableIntStateOf(store.displaySec) }
     var sound by remember { mutableStateOf(store.sound) }
     var autoSpeak by remember { mutableStateOf(store.autoSpeak) }
@@ -292,6 +293,13 @@ private fun AdminPanel(
     Section("المحتوى") {
         ChipRow { listOf(0 to "كلمات وعبارات", 1 to "كلمات بس", 2 to "عبارات بس").forEach { (v, l) -> Chip(l, content == v) { content = v; store.content = v } } }
         ChipRow { listOf(0 to "كل المستويات", 1 to "أساسي", 2 to "B1", 3 to "B2").forEach { (v, l) -> Chip(l, level == v) { level = v; store.level = v } } }
+        val cats = tick.let { WordRepo.categories }
+        if (cats.isNotEmpty()) {
+            ChipRow {
+                Chip("كل التصنيفات", category.isEmpty()) { category = ""; store.category = "" }
+                cats.forEach { c -> Chip(c, category == c) { category = c; store.category = c } }
+            }
+        }
     }
 
     // ---- window ----
@@ -331,7 +339,7 @@ private fun AdminPanel(
                 store.remove("spellRounds", "spellBest", "buildRounds", "buildBest", "spellMiss", "spellOk", "buildMiss", "buildOk"); tick++
             }
         }
-        SecondaryButton("امسح الكلمات المستوردة", Modifier.fillMaxWidth()) { ask("تمسح كل الكلمات اللي استوردتها؟") { WordRepo.clearCustom(ctx); tick++ } }
+        SecondaryButton("امسح الكلمات المستوردة", Modifier.fillMaxWidth()) { ask("تمسح كل الكلمات اللي استوردتها؟") { WordRepo.clearCustom(ctx); category = ""; tick++ } }
         SecondaryButton("امسح مفتاح OpenRouter", Modifier.fillMaxWidth()) { ask("تمسح المفتاح المحفوظ؟") { store.orKey = ""; tick++ } }
     }
 
