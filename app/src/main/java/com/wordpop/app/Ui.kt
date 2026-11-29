@@ -32,7 +32,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -525,6 +528,7 @@ fun HomeScreen(
     var autoSpeak by remember { mutableStateOf(store.autoSpeak) }
     var sound by remember { mutableStateOf(store.sound) }
     var level by remember { mutableIntStateOf(store.level) }
+    var category by remember { mutableStateOf(store.category) }
     var bannerPos by remember { mutableIntStateOf(store.bannerPos) }
     var bannerSize by remember { mutableIntStateOf(store.bannerSize) }
     var opacity by remember { mutableFloatStateOf(store.opacity.toFloat()) }
@@ -548,25 +552,70 @@ fun HomeScreen(
     val total = wordsVersion.let { WordRepo.all.size }
     val customCount = wordsVersion.let { WordRepo.customWords.size }
 
+    // The file is read first; the words are added once the user picks a category in the dialog below.
+    var pendingImport by remember { mutableStateOf<String?>(null) }
+
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            importMsg = try {
-                val text = ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            try {
+                pendingImport = ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     ?: throw IllegalStateException("empty")
-                val r = WordRepo.importText(ctx, text)
-                wordsVersion++
-                buildString {
-                    append("تمت إضافة ${r.added} كلمة")
-                    if (r.duplicates > 0) append("، وتخطّيت ${r.duplicates} متكررة")
-                    if (r.skipped > 0) append("، و${r.skipped} سطر ناقص")
-                    append(".")
-                    if (r.added == 0 && r.duplicates == 0) append(" اتأكد إن كل سطر فيه: الكلمة، ثم الترجمة.")
-                    if ('\uFFFD' in text) append(" الحروف العربي باينة بايظة؟ احفظ الملف بصيغة UTF-8.")
-                }
             } catch (e: Exception) {
-                "ماقدرتش أقرا الملف. جرّب ملف نصي (txt أو csv)."
+                importMsg = "ماقدرتش أقرا الملف. جرّب ملف نصي (txt أو csv)."
             }
         }
+    }
+
+    fun doImport(text: String, cat: String) {
+        importMsg = try {
+            val r = WordRepo.importText(ctx, text, cat)
+            wordsVersion++
+            buildString {
+                append("تمت إضافة ${r.added} كلمة")
+                if (r.added > 0 && cat.isNotEmpty()) append(" في تصنيف «$cat»")
+                if (r.duplicates > 0) append("، وتخطّيت ${r.duplicates} متكررة")
+                if (r.skipped > 0) append("، و${r.skipped} سطر ناقص")
+                append(".")
+                if (r.added == 0 && r.duplicates == 0) append(" اتأكد إن كل سطر فيه: الكلمة، ثم الترجمة.")
+                if ('�' in text) append(" الحروف العربي باينة بايظة؟ احفظ الملف بصيغة UTF-8.")
+            }
+        } catch (e: Exception) {
+            "ماقدرتش أضيف الكلمات."
+        }
+    }
+
+    pendingImport?.let { text ->
+        var picked by remember(text) { mutableStateOf("") }
+        var newName by remember(text) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("ضيف الكلمات في تصنيف") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("اختار تصنيف موجود أو اكتب اسم تصنيف جديد.", fontSize = 15.sp, color = Muted)
+                    ChipRow {
+                        Chip("من غير تصنيف", newName.isBlank() && picked.isEmpty()) { picked = ""; newName = "" }
+                        wordsVersion.let { WordRepo.categories }.forEach { c ->
+                            Chip(c, newName.isBlank() && picked == c) { picked = c; newName = "" }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("تصنيف جديد") }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    doImport(text, newName.trim().ifEmpty { picked })
+                    pendingImport = null
+                }) { Text("استيراد") }
+            },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("إلغاء") } }
+        )
     }
 
     // Re-sends START so the service picks up the new interval and refreshes its notification.
@@ -767,10 +816,46 @@ fun HomeScreen(
                 }
             }
             Text("B1 وB2 كلمات أصعب للمستوى المتوسط وفوق المتوسط.", fontSize = 14.sp, color = Muted)
+            if (category.isEmpty() && WordRepo.matching(level, content).isEmpty()) {
+                Text(
+                    "مفيش ${if (content == 2) "عبارات" else "كلمات"} في المستوى ده، فهتظهر من كل المستويات.",
+                    fontSize = 14.sp,
+                    color = Gold
+                )
+            }
         }
         }
 
         if (page == Page.Settings) {
+        val cats = wordsVersion.let { WordRepo.categories }
+        if (cats.isNotEmpty()) {
+            Section("التصنيف") {
+                ChipRow {
+                    Chip("الكل", category.isEmpty()) {
+                        category = ""
+                        store.category = ""
+                    }
+                    cats.forEach { c ->
+                        Chip("$c (${WordRepo.categorySize(c)})", category == c) {
+                            category = c
+                            store.category = c
+                        }
+                    }
+                }
+                Text(
+                    "لما تختار تصنيف، الشريط بيظهر كلمات التصنيف ده بس، والمستوى مش بيتطبق.",
+                    fontSize = 14.sp,
+                    color = Muted
+                )
+                if (category.isNotEmpty() && WordRepo.matching(level, content, category).isEmpty()) {
+                    Text(
+                        "التصنيف ده مفيهوش ${if (content == 2) "عبارات" else "كلمات"}، فهتظهر كل كلمات التصنيف.",
+                        fontSize = 14.sp,
+                        color = Gold
+                    )
+                }
+            }
+        }
         Section("شكل الظهور") {
             Text("مدة ظهور الشريط", fontSize = 16.sp, color = Muted)
             ChipRow {
@@ -960,6 +1045,7 @@ fun HomeScreen(
                 Text("عندك $customCount كلمة مستوردة.", fontSize = 15.sp, color = Muted)
                 SecondaryButton("امسح الكلمات المستوردة", Modifier.fillMaxWidth()) {
                     WordRepo.clearCustom(ctx)
+                    category = ""
                     wordsVersion++
                     importMsg = "اتمسحت الكلمات المستوردة."
                 }

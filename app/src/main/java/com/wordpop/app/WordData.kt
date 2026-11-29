@@ -11,7 +11,9 @@ data class Word(
     val example: String,
     val exampleAr: String,
     /** "A" = basic, "B1", "B2". */
-    val level: String = "A"
+    val level: String = "A",
+    /** The user's own category for imported words, or "" when the word has none. */
+    val category: String = ""
 ) {
     val isPhrase: Boolean get() = kind == "عبارة"
 }
@@ -138,12 +140,16 @@ object WordRepo {
 
     fun get(id: Int): Word? = byId[id]
 
-    /** Reads an imported file's text, adds the new words and saves them. */
-    fun importText(ctx: Context, text: String): ImportResult {
+    /**
+     * Reads an imported file's text, adds the new words and saves them.
+     * [category] is the user's category for the new words ("" = none); a new name creates the category.
+     */
+    fun importText(ctx: Context, text: String, category: String = ""): ImportResult {
         val nextId = maxOf(CustomWords.FIRST_ID, (custom.maxOfOrNull { it.id } ?: 0) + 1)
-        val (words, result) = CustomWords.parse(text, all, nextId)
-        if (words.isNotEmpty()) {
-            val updated = custom + words
+        val (parsed, result) = CustomWords.parse(text, all, nextId)
+        if (parsed.isNotEmpty()) {
+            val cat = category.trim()
+            val updated = custom + parsed.map { it.copy(category = cat) }
             CustomWords.save(ctx, updated)
             setCustom(updated)
         }
@@ -153,21 +159,51 @@ object WordRepo {
     fun clearCustom(ctx: Context) {
         CustomWords.save(ctx, emptyList())
         setCustom(emptyList())
+        SettingsStore(ctx).category = ""
     }
 
-    private fun levelPool(s: SettingsStore): List<Word> = when (s.level) {
-        1 -> all.filter { it.level == "A" }
-        2 -> all.filter { it.level == "B1" }
-        3 -> all.filter { it.level == "B2" }
-        else -> all
+    /** The user's own categories (names used by at least one imported word). */
+    val categories: List<String>
+        get() = custom.map { it.category }.filter { it.isNotBlank() }.distinct().sorted()
+
+    /** How many imported words are in [name]. */
+    fun categorySize(name: String): Int = custom.count { it.category == name }
+
+    /**
+     * Words that match every filter: [level] (0 = all, 1 = basic, 2 = B1, 3 = B2),
+     * [content] (0 = all, 1 = words only, 2 = phrases only) and [category] ("" = any).
+     * Imported words have no level, so a chosen category replaces the level filter.
+     */
+    fun matching(level: Int, content: Int, category: String = ""): List<Word> {
+        val src = when {
+            category.isNotEmpty() -> all.filter { it.category == category }
+            level == 1 -> all.filter { it.level == "A" }
+            level == 2 -> all.filter { it.level == "B1" }
+            level == 3 -> all.filter { it.level == "B2" }
+            else -> all
+        }
+        return when (content) {
+            1 -> src.filter { !it.isPhrase }
+            2 -> src.filter { it.isPhrase }
+            else -> src
+        }
     }
 
-    /** Words that match the user's level and content filters. */
-    private fun basePool(s: SettingsStore): List<Word> = when (s.content) {
-        1 -> levelPool(s).filter { !it.isPhrase }
-        2 -> levelPool(s).filter { it.isPhrase }
-        else -> levelPool(s)
-    }.ifEmpty { all }
+    /** The category the user picked, or "" when none is picked or it no longer exists. */
+    private fun activeCategory(s: SettingsStore): String = s.category.takeIf { it in categories }.orEmpty()
+
+    /**
+     * Words that match the user's category, level and content filters.
+     * When that combination is empty (for example B1 phrases, which do not exist), it relaxes one filter at
+     * a time and keeps the others, instead of falling back to every word in the app.
+     */
+    private fun basePool(s: SettingsStore): List<Word> {
+        val cat = activeCategory(s)
+        return matching(s.level, s.content, cat)
+            .ifEmpty { matching(0, s.content, cat) }
+            .ifEmpty { matching(0, 0, cat) }
+            .ifEmpty { all }
+    }
 
     /**
      * Words for a writing exercise. Words the user got wrong before come first, then words never
@@ -176,7 +212,8 @@ object WordRepo {
     fun writingWords(s: SettingsStore, key: String, n: Int, filter: (Word) -> Boolean): List<Word> {
         val miss = s.intSet(key + "Miss")
         val ok = s.intSet(key + "Ok")
-        val pool = levelPool(s).filter(filter).ifEmpty { all.filter(filter) }
+        val cat = activeCategory(s)
+        val pool = matching(s.level, 0, cat).filter(filter).ifEmpty { all.filter(filter) }
         return pool.shuffled()
             .sortedBy { if (it.id in miss) 0 else if (it.id !in ok) 1 else 2 }
             .take(n)

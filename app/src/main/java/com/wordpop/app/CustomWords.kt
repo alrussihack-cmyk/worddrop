@@ -37,7 +37,8 @@ object CustomWords {
                     ar = o.getString("ar"),
                     kind = o.optString("kind", "كلمة"),
                     example = o.optString("ex"),
-                    exampleAr = o.optString("exAr")
+                    exampleAr = o.optString("exAr"),
+                    category = o.optString("cat")
                 )
             }
         } catch (e: Exception) {
@@ -65,6 +66,7 @@ object CustomWords {
                     .put("kind", it.kind)
                     .put("ex", it.example)
                     .put("exAr", it.exampleAr)
+                    .put("cat", it.category)
             )
         }
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
